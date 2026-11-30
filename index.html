@@ -578,19 +578,20 @@ html[lang=km] .section-label,html[lang=km] .cal-wd{text-transform:none;letter-sp
   <!-- SALARY -->
   <div class="page" id="page-salary">
     <div class="page-title">Salary Calculation</div>
-    <div class="page-sub">Hourly pay based on check-in / check-out times — pick a month to calculate</div>
+    <div class="page-sub">Monthly salary covers 26 working days. The first 4 days off (absent or leave) are free; each extra day costs salary ÷ 26. Staff who started this month are paid for the days they worked. Type in the boxes to change Days deducted or Monthly salary, add bonus or allowance, check Final pay, then send payslips.</div>
     <div class="card">
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:0">
         <div class="field" style="margin:0;min-width:160px;flex:1"><label>Month</label><input type="month" id="salary-month"></div>
         <button class="btn btn-purple btn-sm" style="height:36px" onclick="calculateSalary()">💰 Calculate</button>
         <button class="btn btn-ghost btn-sm" style="height:36px" onclick="exportSalaryCSV()">📄 Export CSV</button>
+        <button class="btn btn-purple btn-sm" style="height:36px" onclick="sendSalaryToTelegram()">📨 Send payslips</button>
       </div>
     </div>
 
     <div class="grid4" style="margin:16px 0">
       <div class="stat-tile"><div class="stat-val" id="sal-staff" style="color:var(--pl)">—</div><div class="stat-lbl">Staff Paid</div></div>
-      <div class="stat-tile"><div class="stat-val" id="sal-hours" style="color:var(--gl)">—</div><div class="stat-lbl">Total Hours</div></div>
-      <div class="stat-tile"><div class="stat-val" id="sal-extra" style="color:var(--pl)">—</div><div class="stat-lbl">Total Extra Pay</div></div>
+      <div class="stat-tile"><div class="stat-val" id="sal-hours" style="color:var(--rl)">—</div><div class="stat-lbl">Total Deducted</div></div>
+      <div class="stat-tile"><div class="stat-val" id="sal-extra" style="color:var(--pl)">—</div><div class="stat-lbl">Bonus &amp; Allowance</div></div>
       <div class="stat-tile"><div class="stat-val" id="sal-total" style="color:var(--pl)">—</div><div class="stat-lbl">Total Payroll</div></div>
     </div>
 
@@ -600,7 +601,7 @@ html[lang=km] .section-label,html[lang=km] .cal-wd{text-transform:none;letter-sp
         <button class="btn btn-ghost btn-sm" onclick="openExtraPayPicker()">💵 Add Extra Pay for Employee...</button>
       </div>
       <div style="overflow-x:auto">
-        <table class="tbl"><thead><tr><th>Employee</th><th>Department</th><th>Days</th><th>Late</th><th>Left early</th><th>Absent</th><th>Leave</th><th>Hours</th><th>Rate</th><th>Base Pay</th><th>Extra Pay</th><th>Total</th><th></th></tr></thead>
+        <table class="tbl"><thead><tr><th>Employee</th><th>Days present</th><th>Late</th><th>Left early</th><th>Absent</th><th>Leave</th><th>Days deducted</th><th>Monthly salary</th><th>Daily rate (÷26)</th><th>Deduction</th><th>Bonus / allowance</th><th>Final pay</th><th></th></tr></thead>
         <tbody id="salary-tbody"><tr><td colspan="13" style="text-align:center;color:var(--muted);padding:20px">Select a month and click Calculate</td></tr></tbody></table>
       </div>
     </div>
@@ -616,7 +617,7 @@ html[lang=km] .section-label,html[lang=km] .cal-wd{text-transform:none;letter-sp
 
     <div class="card" id="salary-flags-card" style="display:none">
       <div class="card-title" style="color:var(--rl)">⚠️ Flagged — Needs Review</div>
-      <div class="page-sub" style="margin-bottom:10px">These check-ins are missing a matching check-out and were NOT included in hours/pay above. Review manually.</div>
+      <div class="page-sub" style="margin-bottom:10px">These days have a check-in or check-out missing (someone forgot to scan). They still count as days present. Review manually.</div>
       <div class="log-scroll" id="salary-flags-list" style="max-height:260px"></div>
     </div>
   </div>
@@ -625,7 +626,7 @@ html[lang=km] .section-label,html[lang=km] .cal-wd{text-transform:none;letter-sp
   <div id="extrapay-modal">
     <div class="cfg-inner">
       <div class="cfg-title">💵 Extra Pay — <span id="ep-emp-name">—</span></div>
-      <div class="cfg-sub">Add allowances, bonuses, or other one-time amounts for <span id="ep-month-label">this month</span>. These add on top of hourly pay.</div>
+      <div class="cfg-sub">Add allowances, bonuses, or other one-time amounts for <span id="ep-month-label">this month</span>. These add on top of the salary.</div>
 
       <div id="ep-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px;max-height:220px;overflow-y:auto"></div>
 
@@ -667,6 +668,15 @@ html[lang=km] .section-label,html[lang=km] .cal-wd{text-transform:none;letter-sp
         <button class="btn btn-ghost btn-sm" onclick="testTelegramNotification()">🔔 Send Test Message</button>
       </div>
       <div id="tg-status" style="margin-top:10px;font-size:12px;min-height:16px"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">💰 Payslip key</div>
+      <p style="font-size:13px;color:var(--muted);margin:0 0 16px">Payslips are sent by your Cloudflare Worker, which keeps the bot token secret. Type the same key you set as <b>PAYSLIP_KEY</b> in the Worker. It is saved only in this browser, so only this admin device can send payslips.</p>
+      <div class="field"><label>Key</label>
+        <input type="password" id="payslip-key" placeholder="The PAYSLIP_KEY from your Worker" autocomplete="off"></div>
+      <button class="btn btn-purple btn-sm" onclick="savePayslipKey()">💾 Save key</button>
+      <div id="payslip-key-status" style="margin-top:10px;font-size:12px;min-height:16px"></div>
     </div>
 
     <div class="card">
@@ -2845,7 +2855,7 @@ function findAbsences(staffList, days, fromKey, toKey, cfg, leaveIdx) {
     allKeys.forEach(k => {
       if (created && k < created) return;
       if (leaveIdx[s.id + '|' + k]?.duration === 'full') return; // on approved leave
-      if (!days[s.id]?.[k]?.checkedIn) out.push({ employeeId: s.id, name: s.name, dept: s.dept || '', dateKey: k });
+      if (!days[s.id]?.[k]) out.push({ employeeId: s.id, name: s.name, dept: s.dept || '', dateKey: k });
     });
   });
   return out;
@@ -2891,7 +2901,15 @@ function buildLeaveIndex(leaves) {
   const idx = {};
   (leaves || []).forEach(l => {
     if (l.status !== 'approved' || !l.employeeId) return;
-    dateKeysBetween(l.from, l.to).forEach(k => { idx[l.employeeId + '|' + k] = l; });
+    dateKeysBetween(l.from, l.to).forEach(k => {
+      const key = l.employeeId + '|' + k, prev = idx[key];
+      // A morning half day and an afternoon half day on the same date make a full day
+      if (prev && prev.duration !== l.duration && prev.duration !== 'full' && l.duration !== 'full') {
+        idx[key] = { ...l, duration: 'full', from: k, to: k, days: 1, mergedHalves: true };
+      } else if (!prev || prev.duration !== 'full') {
+        idx[key] = l;
+      }
+    });
   });
   return idx;
 }
@@ -3495,11 +3513,35 @@ async function clearTodayLogs() {
 function exportCSV() {
   const absentMode = document.getElementById('log-status')?.value === 'absent';
   const list = absentMode ? [] : (loadedLogs.length ? loadedLogs : logsCache);
-  if (!list.length && !loadedAbsences.length) { toast('No data to export', 'info'); return; }
-  const stTxt = p => !p ? '' : p.status === 'late' ? `Late ${p.minutes} min` : p.status === 'early' ? `Left early ${p.minutes} min` : 'On time';
+  const stTxt = p => !p ? '' : p.status === 'late' ? `Late ${p.minutes} min` : p.status === 'early' ? `Left early ${p.minutes} min` : p.status === 'leave' ? 'Half-day leave' : 'On time';
+  const leaveTxt = lv => {
+    const dur = lv.mergedHalves ? 'Full day (morning + afternoon)' : (LEAVE_DURATIONS[lv.duration] || lv.duration);
+    return `${LEAVE_TYPES[lv.type] || 'Leave'} - ${dur} - ${lv.duration === 'full' ? 1 : 0.5} day unpaid`;
+  };
+  // Approved leave in the same dates and for the same employee as the exported logs
+  let leaveRows = [];
+  if (!loadedAbsences.length) {
+    const fromVal = document.getElementById('log-date-from')?.value;
+    const toVal   = document.getElementById('log-date-to')?.value;
+    const empVal  = document.getElementById('log-employee')?.value;
+    const keys = list.map(l => ppParts(new Date(l.time)).dateKey).sort();
+    const from = fromVal || keys[0], to = toVal || keys[keys.length - 1];
+    const cfg = readScheduleCache();
+    if (from && to) dateKeysBetween(from, to).forEach(k => {
+      if (!cfg.workDays.includes(weekdayOfKey(k))) return;
+      (empVal ? staff.filter(s => s.id === empVal) : staff).forEach(s => {
+        const lv = leaveIdxCache[s.id + '|' + k];
+        if (lv) leaveRows.push({ employeeId: s.id, name: s.name, dept: s.dept || '', dateKey: k, leave: lv });
+      });
+    });
+    leaveRows.sort((a,b) => b.dateKey.localeCompare(a.dateKey) || (a.name||'').localeCompare(b.name||''));
+  }
+  if (!list.length && !loadedAbsences.length && !leaveRows.length) { toast('No data to export', 'info'); return; }
   let csv = 'Name,ID,Department,Type,Time,Status\n';
   list.forEach(l => csv += `"${l.name}","${l.employeeId}","${l.dept}","${l.type==='in'?'Check-In':'Check-Out'}","${fmtDatetime(l.time)}","${stTxt(l._punct)}"\n`);
-  loadedAbsences.forEach(a => csv += `"${a.name}","${a.employeeId}","${a.dept}","—","${fmtDateKey(a.dateKey)}","Absent"\n`);
+  [...loadedAbsences, ...leaveRows].forEach(a => csv += a.leave
+    ? `"${a.name}","${a.employeeId}","${a.dept}","Leave","${fmtDateKey(a.dateKey)}","${leaveTxt(a.leave)}"\n`
+    : `"${a.name}","${a.employeeId}","${a.dept}","—","${fmtDateKey(a.dateKey)}","Absent"\n`);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
   a.download = `attendance_${new Date().toISOString().slice(0,10)}.csv`;
@@ -3595,9 +3637,89 @@ async function loadMap() {
 }
 
 // ═══════════════════════════════════════════════════════════
-// SALARY — hourly rate × hours worked, calculated per calendar month
+// SALARY — monthly salary on a 26-working-day basis, calculated per calendar month
 // ═══════════════════════════════════════════════════════════
+const PAY_DAYS = 26;        // the monthly salary covers 26 working days
+const FREE_LEAVE_DAYS = 4;  // days off each month that cost nothing
 let lastSalaryResult = null;
+const fmtMoney = n => '$' + (Number(n) || 0).toFixed(2);
+
+async function saveMonthlySalary(empId, value) {
+  const amount = Math.max(0, parseFloat(value) || 0);
+  try {
+    await db.collection('staff').doc(empId).update({ monthlySalary: amount });
+    const s = staff.find(x => x.id === empId); if (s) s.monthlySalary = amount;
+    toast('Monthly salary saved', 'success');
+    if (lastSalaryResult) calculateSalary();
+  } catch(e) { toast('Could not save salary: ' + e.message, 'error'); }
+}
+window.saveMonthlySalary = saveMonthlySalary;
+
+async function sendSalaryToTelegram() {
+  if (!lastSalaryResult || !lastSalaryResult.results.length) { toast('Calculate salary first', 'info'); return; }
+  const key = getPayslipKey();
+  if (!key) { toast('Add the payslip key in Settings → Payslip key first', 'error'); return; }
+  // Each staff member gets their own payslip, in their own Telegram chat
+  const all = lastSalaryResult.results.filter(r => r.hasStaffRecord);
+  const chatOf = r => String(staff.find(x => x.id === r.employeeId)?.telegramChatId || '').trim();
+  const list = all.filter(r => chatOf(r));
+  const noChat = all.filter(r => !chatOf(r)).map(r => r.name);
+  if (!list.length) { toast('No staff have a Telegram chat ID yet — add them in the payroll table', 'error'); return; }
+  const noSalary = list.filter(r => !r.monthlySalary).map(r => r.name);
+  let msg = `Send a payslip for ${formatMonthLabel(lastSalaryResult.month)} to ${list.length} staff on Telegram?`;
+  if (noChat.length) msg += `\n\nNo chat ID, will be skipped: ${noChat.join(', ')}`;
+  if (noSalary.length) msg += `\n\nNo monthly salary set: ${noSalary.join(', ')}`;
+  if (!confirm(msg)) return;
+  let sent = 0; const failed = [];
+  for (const r of list) {
+    try {
+      const res = await fetch(WORKER_URL, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'payslip', key, chatId: chatOf(r),
+          monthLabel: formatMonthLabel(lastSalaryResult.month),
+          name: r.name, employeeId: r.employeeId,
+          daysPresent: r.daysPresent, daysOff: r.daysOff, daysDeducted: r.daysDeducted,
+          isNew: r.isNew && !r.overridden, startedOn: r.startedOn ? fmtDateKey(r.startedOn) : '',
+          freeDays: FREE_LEAVE_DAYS, payDays: PAY_DAYS,
+          monthlySalary: r.monthlySalary, dailyRate: r.dailyRate, extraTotal: r.extraTotal, finalPay: r.pay,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 403) { toast('Wrong payslip key — check Settings and the Worker', 'error'); return; }
+      if (data.ok) sent++; else { failed.push(r.name); console.error('[Telegram] payslip', r.name, data.description || res.status); }
+    } catch(e) { failed.push(r.name); console.error('[Telegram] payslip', r.name, e.message); }
+  }
+  toast(failed.length
+    ? `Sent ${sent}. Not sent: ${failed.join(', ')} — they must open the bot and press Start, and the chat ID must be right`
+    : `Sent ${sent} payslip(s) on Telegram`, failed.length ? 'error' : 'success');
+}
+
+async function saveTelegramChatId(empId, value) {
+  const chatId = String(value || '').trim();
+  if (chatId && !/^-?\d+$/.test(chatId)) { toast('A chat ID is a number, e.g. 123456789', 'error'); return; }
+  try {
+    await db.collection('staff').doc(empId).update({ telegramChatId: chatId });
+    const s = staff.find(x => x.id === empId); if (s) s.telegramChatId = chatId;
+    toast('Telegram chat ID saved', 'success');
+  } catch(e) { toast('Could not save chat ID: ' + e.message, 'error'); }
+}
+window.saveTelegramChatId = saveTelegramChatId;
+
+// Days deducted typed in by the admin for one employee and month. An empty box goes back to the calculated number.
+async function saveDaysDeducted(empId, value) {
+  if (!lastSalaryResult) return;
+  const month = lastSalaryResult.month;
+  const ref = db.collection('payrollAdjust').doc(`${month}_${empId}`);
+  try {
+    if (String(value).trim() === '') await ref.delete();
+    else await ref.set({ month, employeeId: empId, daysDeducted: Math.max(0, parseFloat(value) || 0), updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    toast('Days deducted saved', 'success');
+    calculateSalary();
+  } catch(e) { toast('Could not save: ' + e.message, 'error'); }
+}
+window.saveDaysDeducted = saveDaysDeducted;
+window.sendSalaryToTelegram = sendSalaryToTelegram;
 
 function initSalaryFilters() {
   const el = document.getElementById('salary-month');
@@ -3640,6 +3762,11 @@ async function calculateSalary() {
       extraByEmployee[data.employeeId].push({ docId: d.id, ...data });
     });
     currentMonthExtraPay = extraByEmployee; // cache for the modal to read/edit
+
+    // Days deducted typed in by the admin for this month (overrides the calculated number)
+    const adjSnap = await db.collection('payrollAdjust').where('month', '==', monthVal).get();
+    const adjByEmployee = {};
+    adjSnap.docs.forEach(d => { const a = d.data(); if (a.employeeId) adjByEmployee[a.employeeId] = a; });
 
     // Approved leave (unpaid) — shown as Leave instead of Absent
     const leaveSnap = await db.collection('leaves').where('status', '==', 'approved').get();
@@ -3742,18 +3869,38 @@ async function calculateSalary() {
 
       const extraItems = extraByEmployee[empId] || [];
       const extraTotal = extraItems.reduce((s, item) => s + (item.amount || 0), 0);
-      const basePay = totalHours * rate;
 
       const mine = attIssues.filter(i => i.employeeId === empId);
       const lates = mine.filter(i => i.kind === 'late'), earlies = mine.filter(i => i.kind === 'early');
+      const absentDays = mine.filter(i => i.kind === 'absent').length;
+      const leaveDays = mine.filter(i => i.kind === 'leave').reduce((t,i) => t + (i.half ? 0.5 : 1), 0);
+      // Days worked = working days with any scan (a forgotten check-in or check-out still counts)
+      const daysWorked = Object.keys(att.days[empId] || {})
+        .filter(k => k >= monthFrom && k <= monthTo && salCfg.workDays.includes(weekdayOfKey(k))).length;
+
+      // Monthly pay: salary covers PAY_DAYS working days, the first FREE_LEAVE_DAYS off are free,
+      // each extra day off costs salary ÷ PAY_DAYS. Staff who started this month are paid for days worked.
+      const monthlySalary = Number(staffRecord?.monthlySalary) || 0;
+      const dailyRate = monthlySalary / PAY_DAYS;
+      const created = staffRecord?.createdAt?.toDate ? ppParts(staffRecord.createdAt.toDate()).dateKey : null;
+      const isNew = !!(created && created > monthFrom && created <= monthTo);
+      const daysOff = absentDays + leaveDays;
+      const calcDeducted = isNew ? 0 : Math.max(0, daysOff - FREE_LEAVE_DAYS);
+      const adj = adjByEmployee[empId];
+      const overridden = adj && typeof adj.daysDeducted === 'number';
+      const daysDeducted = overridden ? adj.daysDeducted : calcDeducted;
+      const deduction = daysDeducted * dailyRate;
+      const basePay = (isNew && !overridden) ? daysWorked * dailyRate : Math.max(0, monthlySalary - deduction);
+
       results.push({
         employeeId: empId, name: info.name, dept: info.dept,
-        daysPresent, hours: totalHours, rate, basePay,
+        daysPresent: daysWorked, hours: totalHours,
+        monthlySalary, dailyRate, daysOff, daysDeducted, calcDeducted, overridden, deduction, isNew, startedOn: isNew ? created : null,
+        hasStaffRecord: !!staffRecord, basePay,
         extraTotal, extraItems, pay: basePay + extraTotal,
         lateDays: lates.length, lateMins: lates.reduce((t,i) => t + i.minutes, 0),
         earlyDays: earlies.length, earlyMins: earlies.reduce((t,i) => t + i.minutes, 0),
-        absentDays: mine.filter(i => i.kind === 'absent').length,
-        leaveDays: mine.filter(i => i.kind === 'leave').reduce((t,i) => t + (i.half ? 0.5 : 1), 0),
+        absentDays, leaveDays,
       });
     });
 
@@ -3772,39 +3919,46 @@ async function calculateSalary() {
 
 function renderSalaryTable(results, flagged) {
   const tbody = document.getElementById('salary-tbody');
-  const totalStaff = results.length;
-  const totalHours = results.reduce((s,r) => s + r.hours, 0);
+  const totalDeduct = results.reduce((s,r) => s + (r.deduction || 0), 0);
   const totalExtra = results.reduce((s,r) => s + r.extraTotal, 0);
   const totalPay   = results.reduce((s,r) => s + r.pay, 0);
 
   document.getElementById('sal-staff').textContent = results.filter(r => r.pay > 0).length;
-  document.getElementById('sal-hours').textContent = totalHours.toFixed(1);
+  document.getElementById('sal-hours').textContent = '$' + totalDeduct.toFixed(2);
   document.getElementById('sal-extra').textContent = '$' + totalExtra.toFixed(2);
   document.getElementById('sal-total').textContent = '$' + totalPay.toFixed(2);
 
+  const inp = 'width:78px;padding:6px 8px;background:var(--bg);border:1px solid var(--border2);border-radius:6px;color:var(--text);font-size:12px';
   if (!results.length) {
     tbody.innerHTML = `<tr><td colspan="13" style="text-align:center;color:var(--muted);padding:20px">No check-in activity or extra pay found for this month</td></tr>`;
   } else {
     tbody.innerHTML = results.map(r => {
+      const id = escHtml(r.employeeId);
+      const s = staff.find(x => x.id === r.employeeId);
       const extraLabel = r.extraTotal > 0
         ? `$${r.extraTotal.toFixed(2)} <span style="color:var(--muted);font-weight:400">(${r.extraItems.length})</span>`
         : '—';
+      const deductCell = r.hasStaffRecord
+        ? `<input type="number" min="0" step="0.5" value="${r.daysDeducted}" style="${inp};width:62px${r.overridden ? ';border-color:#d97706' : ''}"
+             title="${r.overridden ? `Changed by you. Calculated: ${r.calcDeducted}. Clear the box to go back.` : r.isNew ? 'New this month: paid for days worked' : `${r.daysOff} days off − ${FREE_LEAVE_DAYS} free`}"
+             onchange="saveDaysDeducted('${id}', this.value)">${r.isNew && !r.overridden ? '<div class="sub">new · days worked</div>' : ''}`
+        : (r.daysDeducted || '—');
       return `<tr>
-      <td><div style="display:flex;align-items:center;gap:10px"><div class="av">${initials(r.name||'?')}</div><div style="font-weight:600">${r.name||r.employeeId}</div></div></td>
-      <td style="font-size:12px">${r.dept||'—'}</td>
+      <td><div style="display:flex;align-items:center;gap:10px"><div class="av">${initials(r.name||'?')}</div><div><div style="font-weight:600">${escHtml(r.name||r.employeeId)}</div><div class="sub" style="font-size:11px;color:var(--muted)">${escHtml(r.dept||'')}</div></div></div></td>
       <td style="font-size:12px">${r.daysPresent}</td>
       <td class="att-count">${r.lateDays ? `<span style="color:#92400e;font-weight:600">${r.lateDays}×</span> <span class="sub">${fmtMins(r.lateMins)}</span>` : '—'}</td>
       <td class="att-count">${r.earlyDays ? `<span style="color:#075985;font-weight:600">${r.earlyDays}×</span> <span class="sub">${fmtMins(r.earlyMins)}</span>` : '—'}</td>
       <td class="att-count">${r.absentDays ? `<span style="color:var(--rl);font-weight:600">${r.absentDays} day${r.absentDays>1?'s':''}</span>` : '—'}</td>
       <td class="att-count">${r.leaveDays ? `<span style="color:#5b21b6;font-weight:600">${fmtDays(r.leaveDays)}</span> <span class="sub">unpaid</span>` : '—'}</td>
-      <td style="font-size:12px">${r.hours.toFixed(2)} hrs</td>
-      <td style="font-size:12px">$${r.rate.toFixed(2)}/hr</td>
-      <td style="font-size:12px">$${r.basePay.toFixed(2)}</td>
+      <td>${deductCell}</td>
+      <td>${r.hasStaffRecord ? `<input type="number" min="0" step="1" value="${r.monthlySalary || ''}" placeholder="$" style="${inp}" onchange="saveMonthlySalary('${id}', this.value)">` : '<span class="sub">not on staff list</span>'}</td>
+      <td style="font-size:12px">${fmtMoney(r.dailyRate)}</td>
+      <td style="font-size:12px;color:var(--rl)">${r.deduction ? '−' + fmtMoney(r.deduction) : '—'}</td>
       <td style="font-size:12px">${extraLabel}</td>
-      <td style="font-weight:700;color:var(--gl)">$${r.pay.toFixed(2)}</td>
+      <td style="font-weight:700;color:var(--gl)">${fmtMoney(r.pay)}</td>
       <td style="display:flex;gap:6px;align-items:center">
-        <button class="sal-extra-btn" onclick="openExtraPayModal('${r.employeeId}','${(r.name||'').replace(/'/g,"&#39;")}')">💵 Extra</button>
-        ${r.rate === 0 ? '<span class="badge absent" title="No hourly rate set for this employee">No rate</span>' : ''}
+        <button class="sal-extra-btn" onclick="openExtraPayModal('${id}','${(r.name||'').replace(/'/g,"&#39;")}')">💵 Bonus / allowance</button>
+        ${r.hasStaffRecord ? `<input type="text" inputmode="numeric" value="${escHtml(s?.telegramChatId || '')}" placeholder="Telegram chat ID" style="${inp};width:120px" onchange="saveTelegramChatId('${id}', this.value)">` : ''}
       </td>
     </tr>`;
     }).join('');
@@ -3870,14 +4024,14 @@ function exportSalaryCSV() {
 
   // ── Section 1: Payroll Breakdown ──
   csv += 'PAYROLL BREAKDOWN\n';
-  csv += 'Employee,ID,Department,Days Present,Times Late,Late Minutes,Times Left Early,Early Minutes,Days Absent,Leave Days (unpaid),Hours Worked,Hourly Rate,Base Pay,Extra Pay,Total Pay\n';
+  csv += 'Employee,ID,Department,Days Present,Times Late,Late Minutes,Times Left Early,Early Minutes,Days Absent,Leave Days (unpaid),Days Deducted,Monthly Salary,Daily Rate (/26),Deduction,Bonus / Allowance,Final Pay\n';
   results.forEach(r => {
-    csv += `"${r.name||''}","${r.employeeId}","${r.dept||''}",${r.daysPresent},${r.lateDays||0},${r.lateMins||0},${r.earlyDays||0},${r.earlyMins||0},${r.absentDays||0},${r.leaveDays||0},${r.hours.toFixed(2)},${r.rate.toFixed(2)},${r.basePay.toFixed(2)},${r.extraTotal.toFixed(2)},${r.pay.toFixed(2)}\n`;
+    csv += `"${r.name||''}","${r.employeeId}","${r.dept||''}",${r.daysPresent},${r.lateDays||0},${r.lateMins||0},${r.earlyDays||0},${r.earlyMins||0},${r.absentDays||0},${r.leaveDays||0},${r.daysDeducted||0},${(r.monthlySalary||0).toFixed(2)},${(r.dailyRate||0).toFixed(2)},${(r.deduction||0).toFixed(2)},${r.extraTotal.toFixed(2)},${r.pay.toFixed(2)}\n`;
   });
-  const totalHours = results.reduce((s,r) => s + r.hours, 0);
+  const totalDeduct = results.reduce((s,r) => s + (r.deduction||0), 0);
   const totalExtra = results.reduce((s,r) => s + r.extraTotal, 0);
   const totalPay   = results.reduce((s,r) => s + r.pay, 0);
-  csv += `TOTAL,,,,,,,,,,${totalHours.toFixed(2)},,,${totalExtra.toFixed(2)},${totalPay.toFixed(2)}\n`;
+  csv += `TOTAL,,,,,,,,,,,,,${totalDeduct.toFixed(2)},${totalExtra.toFixed(2)},${totalPay.toFixed(2)}\n`;
 
   // ── Late / left early / absent detail ──
   const attIssues = lastSalaryResult.attIssues || [];
@@ -4057,7 +4211,19 @@ function loadTelegramSettings() {
   document.getElementById('tg-token').value   = s.token   || '';
   document.getElementById('tg-chatid').value  = s.chatId  || '';
   document.getElementById('tg-enabled').checked = !!s.enabled;
+  const pk = document.getElementById('payslip-key'); if (pk) pk.value = getPayslipKey();
 }
+
+const PAYSLIP_KEY_STORE = 'fa_payslip_key';
+function getPayslipKey() { try { return localStorage.getItem(PAYSLIP_KEY_STORE) || ''; } catch { return ''; } }
+function savePayslipKey() {
+  const v = document.getElementById('payslip-key').value.trim();
+  try { localStorage.setItem(PAYSLIP_KEY_STORE, v); } catch {}
+  const el = document.getElementById('payslip-key-status');
+  el.style.color = 'var(--gl)'; el.textContent = v ? '✓ Key saved to this browser' : '✓ Key removed';
+  setTimeout(() => el.textContent = '', 3000);
+}
+window.savePayslipKey = savePayslipKey;
 
 function saveTelegramSettings() {
   const token   = document.getElementById('tg-token').value.trim();
