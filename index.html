@@ -15,6 +15,7 @@
 <!-- Leaflet.js (free OpenStreetMap viewer, no API key required) -->
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 
 <!-- QR Code: fully self-contained, embedded inline below (no CDN, no network dependency) -->
 
@@ -809,9 +810,21 @@ html[lang=km] .section-label,html[lang=km] .cal-wd{text-transform:none;letter-sp
         <button class="type-btn" id="tb-out" onclick="setType('out')" data-i18n="checkOut">🚪 Check Out</button>
       </div>
       <button class="btn-leave-open" onclick="openLeave()" data-i18n="reqLeave">Request leave</button>
+      <button class="btn-leave-open" onclick="openTgLink()" data-i18n="tgLinkBtn">📲 Get payslip on Telegram</button>
     </div>
     <div class="bottom-bar">
       <button class="btn-continue" id="btn-continue" disabled onclick="openCamera()" data-i18n="continue">Continue →</button>
+    </div>
+    <div class="sheet-bg" id="tg-sheet" onclick="if(event.target===this)closeTgLink()">
+      <div class="sheet" style="text-align:center">
+        <div class="sheet-grip"></div>
+        <div class="sheet-title" data-i18n="tgLinkTitle">Get your payslip on Telegram</div>
+        <div class="sheet-sub" id="tg-who">—</div>
+        <div style="font-size:14px;color:var(--text);margin-bottom:14px;line-height:1.5" data-i18n="tgLinkHow">Scan this with your phone camera, or tap the button. Telegram opens — press START. Do this once.</div>
+        <div id="tg-qr" style="display:flex;justify-content:center;margin:0 auto 14px;background:#fff;padding:10px;border-radius:12px;width:max-content"></div>
+        <a id="tg-open" class="btn-continue" style="display:block;text-decoration:none;margin-bottom:10px" target="_blank" rel="noopener" data-i18n="tgOpen">Open Telegram</a>
+        <button class="btn-retake" style="width:100%" onclick="closeTgLink()" data-i18n="close">Close</button>
+      </div>
     </div>
   </div>
 
@@ -3642,6 +3655,34 @@ async function loadMap() {
 const PAY_DAYS = 26;        // the monthly salary covers 26 working days
 const FREE_LEAVE_DAYS = 4;  // days off each month that cost nothing
 let lastSalaryResult = null;
+let tgLinks = null; // employeeId -> { tgName, username } from the Worker, or null if unknown
+async function fetchTgLinks() {
+  const key = getPayslipKey();
+  if (!key || !WORKER_URL) return null;
+  try {
+    const res = await fetch(WORKER_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'links', key }) });
+    const data = await res.json();
+    return data.ok ? data.links : null;
+  } catch(e) { console.warn('[Telegram] links:', e.message); return null; }
+}
+async function unlinkTelegram(empId, name) {
+  if (!confirm(`Unlink ${name}'s Telegram? They will need to press Start again to get payslips.`)) return;
+  try {
+    const res = await fetch(WORKER_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'unlink', key: getPayslipKey(), employeeId: empId }) });
+    const data = await res.json();
+    if (data.ok) { toast('Unlinked', 'success'); calculateSalary(); } else toast('Could not unlink: ' + (data.description || ''), 'error');
+  } catch(e) { toast('Could not unlink: ' + e.message, 'error'); }
+}
+window.unlinkTelegram = unlinkTelegram;
+function tgCell(r) {
+  if (!r.hasStaffRecord) return '';
+  if (!tgLinks) return `<span class="sub" style="font-size:11px;color:var(--muted)" title="Add the payslip key in Settings to see who is linked">Telegram: ?</span>`;
+  const l = tgLinks[r.employeeId];
+  if (!l) return `<span class="sub" style="font-size:11px;color:var(--muted)">Telegram: not linked</span>`;
+  const who = escHtml(l.tgName || '') + (l.username ? ` @${escHtml(l.username)}` : '');
+  return `<span style="font-size:11px;color:var(--gl)" title="Linked Telegram account: ${who}. Check it is really this person.">✅ ${who || 'linked'}</span>
+    <button class="sal-extra-btn" style="font-size:11px" onclick="unlinkTelegram('${escHtml(r.employeeId)}','${(r.name||'').replace(/'/g,"&#39;")}')">Unlink</button>`;
+}
 const fmtMoney = n => '$' + (Number(n) || 0).toFixed(2);
 
 async function saveMonthlySalary(empId, value) {
@@ -3661,13 +3702,14 @@ async function sendSalaryToTelegram() {
   if (!key) { toast('Add the payslip key in Settings → Payslip key first', 'error'); return; }
   // Each staff member gets their own payslip, in their own Telegram chat
   const all = lastSalaryResult.results.filter(r => r.hasStaffRecord);
-  const chatOf = r => String(staff.find(x => x.id === r.employeeId)?.telegramChatId || '').trim();
-  const list = all.filter(r => chatOf(r));
-  const noChat = all.filter(r => !chatOf(r)).map(r => r.name);
-  if (!list.length) { toast('No staff have a Telegram chat ID yet — add them in the payroll table', 'error'); return; }
+  tgLinks = await fetchTgLinks();
+  if (!tgLinks) { toast('Could not reach the Worker — check the payslip key in Settings', 'error'); return; }
+  const list = all.filter(r => tgLinks[r.employeeId]);
+  const noChat = all.filter(r => !tgLinks[r.employeeId]).map(r => r.name);
+  if (!list.length) { toast('No staff have linked Telegram yet — they tap "Get payslip on Telegram" in FaceAttend and press Start', 'error'); return; }
   const noSalary = list.filter(r => !r.monthlySalary).map(r => r.name);
   let msg = `Send a payslip for ${formatMonthLabel(lastSalaryResult.month)} to ${list.length} staff on Telegram?`;
-  if (noChat.length) msg += `\n\nNo chat ID, will be skipped: ${noChat.join(', ')}`;
+  if (noChat.length) msg += `\n\nNot linked to Telegram, will be skipped: ${noChat.join(', ')}`;
   if (noSalary.length) msg += `\n\nNo monthly salary set: ${noSalary.join(', ')}`;
   if (!confirm(msg)) return;
   let sent = 0; const failed = [];
@@ -3676,7 +3718,7 @@ async function sendSalaryToTelegram() {
       const res = await fetch(WORKER_URL, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          kind: 'payslip', key, chatId: chatOf(r),
+          kind: 'payslip', key,
           monthLabel: formatMonthLabel(lastSalaryResult.month),
           name: r.name, employeeId: r.employeeId,
           daysPresent: r.daysPresent, daysOff: r.daysOff, daysDeducted: r.daysDeducted,
@@ -3691,20 +3733,11 @@ async function sendSalaryToTelegram() {
     } catch(e) { failed.push(r.name); console.error('[Telegram] payslip', r.name, e.message); }
   }
   toast(failed.length
-    ? `Sent ${sent}. Not sent: ${failed.join(', ')} — they must open the bot and press Start, and the chat ID must be right`
+    ? `Sent ${sent}. Not sent: ${failed.join(', ')} — they may have blocked the bot; ask them to tap the link again`
     : `Sent ${sent} payslip(s) on Telegram`, failed.length ? 'error' : 'success');
 }
 
-async function saveTelegramChatId(empId, value) {
-  const chatId = String(value || '').trim();
-  if (chatId && !/^-?\d+$/.test(chatId)) { toast('A chat ID is a number, e.g. 123456789', 'error'); return; }
-  try {
-    await db.collection('staff').doc(empId).update({ telegramChatId: chatId });
-    const s = staff.find(x => x.id === empId); if (s) s.telegramChatId = chatId;
-    toast('Telegram chat ID saved', 'success');
-  } catch(e) { toast('Could not save chat ID: ' + e.message, 'error'); }
-}
-window.saveTelegramChatId = saveTelegramChatId;
+
 
 // Days deducted typed in by the admin for one employee and month. An empty box goes back to the calculated number.
 async function saveDaysDeducted(empId, value) {
@@ -3763,10 +3796,19 @@ async function calculateSalary() {
     });
     currentMonthExtraPay = extraByEmployee; // cache for the modal to read/edit
 
+    // Which staff linked their Telegram (pressed Start on the bot)
+    tgLinks = await fetchTgLinks();
+
     // Days deducted typed in by the admin for this month (overrides the calculated number)
-    const adjSnap = await db.collection('payrollAdjust').where('month', '==', monthVal).get();
     const adjByEmployee = {};
-    adjSnap.docs.forEach(d => { const a = d.data(); if (a.employeeId) adjByEmployee[a.employeeId] = a; });
+    try {
+      const adjSnap = await db.collection('payrollAdjust').where('month', '==', monthVal).get();
+      adjSnap.docs.forEach(d => { const a = d.data(); if (a.employeeId) adjByEmployee[a.employeeId] = a; });
+    } catch(e) {
+      // Firestore rules may not allow this collection yet — still calculate, just without manual changes
+      console.warn('[Salary] payrollAdjust not readable:', e.message);
+      toast('Changed "days deducted" cannot be loaded — add payrollAdjust to your Firestore rules', 'error');
+    }
 
     // Approved leave (unpaid) — shown as Leave instead of Absent
     const leaveSnap = await db.collection('leaves').where('status', '==', 'approved').get();
@@ -3934,7 +3976,6 @@ function renderSalaryTable(results, flagged) {
   } else {
     tbody.innerHTML = results.map(r => {
       const id = escHtml(r.employeeId);
-      const s = staff.find(x => x.id === r.employeeId);
       const extraLabel = r.extraTotal > 0
         ? `$${r.extraTotal.toFixed(2)} <span style="color:var(--muted);font-weight:400">(${r.extraItems.length})</span>`
         : '—';
@@ -3958,7 +3999,7 @@ function renderSalaryTable(results, flagged) {
       <td style="font-weight:700;color:var(--gl)">${fmtMoney(r.pay)}</td>
       <td style="display:flex;gap:6px;align-items:center">
         <button class="sal-extra-btn" onclick="openExtraPayModal('${id}','${(r.name||'').replace(/'/g,"&#39;")}')">💵 Bonus / allowance</button>
-        ${r.hasStaffRecord ? `<input type="text" inputmode="numeric" value="${escHtml(s?.telegramChatId || '')}" placeholder="Telegram chat ID" style="${inp};width:120px" onchange="saveTelegramChatId('${id}', this.value)">` : ''}
+        ${tgCell(r)}
       </td>
     </tr>`;
     }).join('');
@@ -4590,7 +4631,7 @@ const I18N = {
   en: {
     who: 'Who are you?', search: 'Search your name...', loadingStaff: 'Loading staff...',
     noStaff: 'No staff found. Ask admin to register employees.', errStaff: 'Error loading staff: ',
-    ciType: 'Check-in type', checkIn: '✅ Check In', checkOut: '🚪 Check Out', reqLeave: 'Request leave', continue: 'Continue →',
+    ciType: 'Check-in type', checkIn: '✅ Check In', checkOut: '🚪 Check Out', reqLeave: 'Request leave', continue: 'Continue →', tgLinkBtn: '📲 Get payslip on Telegram', tgLinkTitle: 'Get your payslip on Telegram', tgLinkHow: 'Scan this with your phone camera, or tap the button. Telegram opens — press START. Do this once.', tgOpen: 'Open Telegram', close: 'Close', tgNoBot: 'Telegram is not ready yet. Ask your manager.',
     checkingIn: '✅ Checking In', checkingOut: '🚪 Checking Out', oval: 'Position your face in the oval',
     badgeIn: '✅ Check-In', badgeOut: '🚪 Check-Out',
     showLoc: '📍 Show My Location', hideLoc: '📍 Hide Location', gettingLoc: 'Getting your location...',
@@ -4623,7 +4664,7 @@ const I18N = {
   km: {
     who: 'ជ្រើសរើសឈ្មោះរបស់អ្នក', search: 'ស្វែងរកឈ្មោះរបស់អ្នក...', loadingStaff: 'កំពុងផ្ទុកបញ្ជីបុគ្គលិក...',
     noStaff: 'រកមិនឃើញបុគ្គលិក។ សូមប្រាប់អ្នកគ្រប់គ្រងឱ្យចុះឈ្មោះបុគ្គលិក។', errStaff: 'មិនអាចផ្ទុកបញ្ជីបុគ្គលិកបានទេ៖ ',
-    ciType: 'ជ្រើសរើសសកម្មភាព', checkIn: '✅ ចូលធ្វើការ', checkOut: '🚪 ចេញពីការងារ', reqLeave: 'ស្នើសុំច្បាប់', continue: 'បន្ត →',
+    ciType: 'ជ្រើសរើសសកម្មភាព', checkIn: '✅ ចូលធ្វើការ', checkOut: '🚪 ចេញពីការងារ', reqLeave: 'ស្នើសុំច្បាប់', continue: 'បន្ត →', tgLinkBtn: '📲 ទទួលប័ណ្ណបើកប្រាក់ខែតាម Telegram', tgLinkTitle: 'ទទួលប័ណ្ណបើកប្រាក់ខែតាម Telegram', tgLinkHow: 'ស្កេនកូដនេះដោយកាមេរ៉ាទូរស័ព្ទរបស់អ្នក ឬចុចប៊ូតុង។ Telegram នឹងបើក — ចុច START។ ធ្វើតែម្ដងប៉ុណ្ណោះ។', tgOpen: 'បើក Telegram', close: 'បិទ', tgNoBot: 'Telegram មិនទាន់រួចរាល់ទេ។ សូមសួរអ្នកគ្រប់គ្រង។',
     checkingIn: '✅ ចូលធ្វើការ', checkingOut: '🚪 ចេញពីការងារ', oval: 'សូមដាក់មុខរបស់អ្នកនៅក្នុងរង្វង់',
     badgeIn: '✅ ចូលធ្វើការ', badgeOut: '🚪 ចេញពីការងារ',
     showLoc: '📍 បង្ហាញទីតាំងរបស់ខ្ញុំ', hideLoc: '📍 លាក់ទីតាំង', gettingLoc: 'កំពុងស្វែងរកទីតាំងរបស់អ្នក...',
@@ -4961,6 +5002,23 @@ let calMonth = null;           // 'YYYY-MM' shown in the calendar
 let calStart = null, calEnd = null;
 let myLeaveDays = {};          // dateKey -> status, for the dots on the calendar
 const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+
+let tgBotUsername = null;
+async function openTgLink() {
+  if (!selectedPerson) { toast(t('tapName'), 'error'); return; }
+  try {
+    if (!tgBotUsername) { const r = await fetch(WORKER_URL + '/bot'); tgBotUsername = (await r.json()).username; }
+  } catch(e) { console.warn('[Telegram] bot lookup failed', e.message); }
+  if (!tgBotUsername) { toast(t('tgNoBot'), 'error'); return; }
+  const link = `https://t.me/${tgBotUsername}?start=${encodeURIComponent(selectedPerson.id)}`;
+  document.getElementById('tg-who').textContent = `${selectedPerson.name} · ${selectedPerson.id}`;
+  document.getElementById('tg-open').href = link;
+  const qr = document.getElementById('tg-qr'); qr.innerHTML = '';
+  if (window.QRCode) new QRCode(qr, { text: link, width: 200, height: 200 }); else qr.style.display = 'none';
+  document.getElementById('tg-sheet').classList.add('open');
+}
+function closeTgLink() { document.getElementById('tg-sheet').classList.remove('open'); }
+window.openTgLink = openTgLink; window.closeTgLink = closeTgLink;
 
 function openLeave() {
   if (!selectedPerson) { toast(t('tapName'), 'error'); return; }
