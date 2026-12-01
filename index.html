@@ -3676,11 +3676,28 @@ async function unlinkTelegram(empId, name) {
   } catch(e) { toast('Could not unlink: ' + e.message, 'error'); }
 }
 window.unlinkTelegram = unlinkTelegram;
+
+// Admin shows a QR code for one staff member; they scan it with their own phone and press START
+async function openAdminTgLink(empId, name) {
+  try {
+    if (!tgBotUsername) { const r = await fetch(WORKER_URL + '/bot'); tgBotUsername = (await r.json()).username; }
+  } catch(e) { console.warn('[Telegram] bot lookup failed', e.message); }
+  if (!tgBotUsername) { toast('Could not reach the Worker to get the bot name', 'error'); return; }
+  const link = `https://t.me/${tgBotUsername}?start=${encodeURIComponent(empId)}`;
+  document.getElementById('admin-tg-who').textContent = `${name} · ${empId}`;
+  document.getElementById('admin-tg-url').textContent = link;
+  const qr = document.getElementById('admin-tg-qr'); qr.innerHTML = ''; qr.style.display = 'flex';
+  if (window.QRCode) new QRCode(qr, { text: link, width: 220, height: 220 }); else qr.style.display = 'none';
+  document.getElementById('admin-tg-sheet').classList.add('open');
+}
+function closeAdminTgLink() { document.getElementById('admin-tg-sheet').classList.remove('open'); }
+window.openAdminTgLink = openAdminTgLink; window.closeAdminTgLink = closeAdminTgLink;
 function tgCell(r) {
   if (!r.hasStaffRecord) return '';
   if (!tgLinks) return `<span class="sub" style="font-size:11px;color:var(--muted)" title="Add the payslip key in Settings to see who is linked">Telegram: ?</span>`;
   const l = tgLinks[r.employeeId];
-  if (!l) return `<span class="sub" style="font-size:11px;color:var(--muted)">Telegram: not linked</span>`;
+  if (!l) return `<span class="sub" style="font-size:11px;color:var(--muted)">Telegram: not linked</span>
+    <button class="sal-extra-btn" style="font-size:11px" onclick="openAdminTgLink('${escHtml(r.employeeId)}','${(r.name||'').replace(/'/g,"&#39;")}')">📲 Link Telegram</button>`;
   const who = escHtml(l.tgName || '') + (l.username ? ` @${escHtml(l.username)}` : '');
   return `<span style="font-size:11px;color:var(--gl)" title="Linked Telegram account: ${who}. Check it is really this person.">✅ ${who || 'linked'}</span>
     <button class="sal-extra-btn" style="font-size:11px" onclick="unlinkTelegram('${escHtml(r.employeeId)}','${(r.name||'').replace(/'/g,"&#39;")}')">Unlink</button>`;
@@ -5200,5 +5217,16 @@ loadEmpConfig();
 
 window.openModal = openModal; window.closeModal = closeModal;
 </script>
+<div class="sheet-bg" id="admin-tg-sheet" onclick="if(event.target===this)closeAdminTgLink()">
+  <div class="sheet" style="text-align:center">
+    <div class="sheet-grip"></div>
+    <div class="sheet-title">Link Telegram for payslips</div>
+    <div class="sheet-sub" id="admin-tg-who">—</div>
+    <div style="font-size:14px;color:var(--text);margin-bottom:14px;line-height:1.5">Ask this staff member to scan the code with their own phone camera. Telegram opens — they press <b>START</b>. The bot replies "Linked". Then press Calculate again.<br><span style="color:var(--muted);font-size:13px">ឱ្យបុគ្គលិកស្កេនកូដនេះដោយទូរស័ព្ទរបស់ខ្លួន ហើយចុច START ក្នុង Telegram។</span></div>
+    <div id="admin-tg-qr" style="display:flex;justify-content:center;margin:0 auto 14px;background:#fff;padding:10px;border-radius:12px;width:max-content"></div>
+    <div style="font-size:12px;color:var(--muted);word-break:break-all;margin-bottom:12px">Or send them this link: <span id="admin-tg-url" style="user-select:all;color:var(--text)"></span></div>
+    <button class="btn btn-ghost btn-sm" style="width:100%" onclick="closeAdminTgLink()">Close</button>
+  </div>
+</div>
 </body>
 </html>
