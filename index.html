@@ -3655,6 +3655,9 @@ async function loadMap() {
 const PAY_DAYS = 26;        // the monthly salary covers 26 working days
 const FREE_LEAVE_DAYS = 4;  // days off each month that cost nothing
 let lastSalaryResult = null;
+const skipPayslip = new Set(); // employee IDs the admin unticked for this send
+function togglePayslip(empId, on) { if (on) skipPayslip.delete(empId); else skipPayslip.add(empId); }
+window.togglePayslip = togglePayslip;
 let tgLinks = null; // employeeId -> { tgName, username } from the Worker, or null if unknown
 async function fetchTgLinks() {
   const key = getPayslipKey();
@@ -3701,7 +3704,8 @@ async function sendSalaryToTelegram() {
   const key = getPayslipKey();
   if (!key) { toast('Add the payslip key in Settings → Payslip key first', 'error'); return; }
   // Each staff member gets their own payslip, in their own Telegram chat
-  const all = lastSalaryResult.results.filter(r => r.hasStaffRecord);
+  const all = lastSalaryResult.results.filter(r => r.hasStaffRecord && !skipPayslip.has(r.employeeId));
+  if (!all.length) { toast('Nobody is ticked to send', 'info'); return; }
   tgLinks = await fetchTgLinks();
   if (!tgLinks) { toast('Could not reach the Worker — check the payslip key in Settings', 'error'); return; }
   const list = all.filter(r => tgLinks[r.employeeId]);
@@ -3999,6 +4003,7 @@ function renderSalaryTable(results, flagged) {
       <td style="font-weight:700;color:var(--gl)">${fmtMoney(r.pay)}</td>
       <td style="display:flex;gap:6px;align-items:center">
         <button class="sal-extra-btn" onclick="openExtraPayModal('${id}','${(r.name||'').replace(/'/g,"&#39;")}')">💵 Bonus / allowance</button>
+        ${r.hasStaffRecord ? `<label style="display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap" title="Untick to leave this person out when sending payslips"><input type="checkbox" ${skipPayslip.has(r.employeeId) ? '' : 'checked'} onchange="togglePayslip('${id}', this.checked)"> Send</label>` : ''}
         ${tgCell(r)}
       </td>
     </tr>`;
