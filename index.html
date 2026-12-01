@@ -3728,6 +3728,12 @@ async function sendSalaryToTelegram() {
           isNew: r.isNew && !r.overridden, startedOn: r.startedOn ? fmtDateKey(r.startedOn) : '',
           freeDays: FREE_LEAVE_DAYS, payDays: PAY_DAYS,
           monthlySalary: r.monthlySalary, dailyRate: r.dailyRate, extraTotal: r.extraTotal, finalPay: r.pay,
+          // each extra by its name (Bonus, Allowance, ...), same names added together
+          extras: Object.values((r.extraItems || []).reduce((acc, it) => {
+            const name = String(it.category || 'Extra').trim() || 'Extra', k = name.toLowerCase();
+            (acc[k] = acc[k] || { category: name, amount: 0 }).amount += Number(it.amount) || 0;
+            return acc;
+          }, {})),
         }),
       });
       const data = await res.json().catch(() => ({}));
