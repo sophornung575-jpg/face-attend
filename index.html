@@ -2790,8 +2790,8 @@ function eventPunctuality(type, when, schedule) {
 }
 function punctualityLabel(p) {
   if (!p) return '';
-  if (p.status === 'late')  return `⚠️ Late by ${p.minutes} min (expected ${p.expected})`;
-  if (p.status === 'early') return `🚪 Left Early by ${p.minutes} min (expected ${p.expected})`;
+  if (p.status === 'late')  return `⚠️ មកយឺត ${p.minutes} min (expected ${p.expected})`;
+  if (p.status === 'early') return `🚪 ចេញមុន ${p.minutes} min (expected ${p.expected})`;
   return '✅ On Time';
 }
 // Kept for Telegram: judges a single event on its own
