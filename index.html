@@ -3840,6 +3840,16 @@ async function calculateSalary() {
       return { ...data, time: data.timestamp?.toDate?.() || new Date(data.clientTime) };
     });
 
+    // A staff ID can be reused after someone leaves. Scans under another name from before the
+    // current person started belong to the previous person, so give them their own row.
+    const plainName = n => String(n || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    logs.forEach(l => {
+      const cur = staff.find(s => s.id === l.employeeId);
+      if (!cur?.createdAt?.toDate || !l.name || plainName(l.name) === plainName(cur.name)) return;
+      if (ppParts(l.time).dateKey < ppParts(cur.createdAt.toDate()).dateKey)
+        l.employeeId = `${l.employeeId}-${l.name.trim().replace(/[^A-Za-z0-9]+/g, '-')}`;
+    });
+
     // Fetch extra pay items for this month (allowances, bonuses, etc.)
     const extraSnap = await db.collection('extraPay').where('month', '==', monthVal).get();
     const extraByEmployee = {};
