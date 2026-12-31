@@ -2668,6 +2668,7 @@ const fmtDatetime = d => new Date(d).toLocaleString([],{month:'short',day:'numer
 // WORKER_URL is set below after you deploy the Worker.
 // Employee phones call this URL directly — token stays secret on Cloudflare's server.
 const WORKER_URL = 'https://faceattend-notify.sophornung575.workers.dev'; // Cloudflare Worker proxy
+let tgBotUsername = null; // the bot's @name, used by both the check-in and admin pages
 const TG_KEY_SHARED = 'fa_telegram_settings';
 function getTelegramSettings() {
   try { return JSON.parse(localStorage.getItem(TG_KEY_SHARED) || '{}'); } catch { return {}; }
@@ -5062,7 +5063,6 @@ let calStart = null, calEnd = null;
 let myLeaveDays = {};          // dateKey -> status, for the dots on the calendar
 const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
-let tgBotUsername = null;
 async function openTgLink() {
   if (!selectedPerson) { toast(t('tapName'), 'error'); return; }
   try {
