@@ -3977,7 +3977,7 @@ async function calculateSalary() {
       const absentDays = mine.filter(i => i.kind === 'absent').length;
       const leaveDays = mine.filter(i => i.kind === 'leave').reduce((t,i) => t + (i.half ? 0.5 : 1), 0);
       // Days worked = working days with any scan (a forgotten check-in or check-out still counts)
-      const daysWorked = Object.keys(att.days[empId] || {})
+      const scannedDays = Object.keys(att.days[empId] || {})
         .filter(k => k >= monthFrom && k <= monthTo && salCfg.workDays.includes(weekdayOfKey(k))).length;
 
       // Monthly pay: salary covers PAY_DAYS working days, the first FREE_LEAVE_DAYS off are free,
@@ -3987,6 +3987,9 @@ async function calculateSalary() {
       const created = staffRecord?.createdAt?.toDate ? ppParts(staffRecord.createdAt.toDate()).dateKey : null;
       const isNew = !!(created && created > monthFrom && created <= monthTo);
       const daysOff = absentDays + leaveDays;
+      // New staff are paid by days worked, so a half-day leave on a day they came in counts as half a day
+      const halfDaysOff = mine.filter(i => i.kind === 'leave' && i.half && att.days[empId]?.[i.dateKey]).length;
+      const daysWorked = isNew ? Math.max(0, scannedDays - halfDaysOff * 0.5) : scannedDays;
       const calcDeducted = isNew ? 0 : Math.max(0, daysOff - FREE_LEAVE_DAYS);
       const adj = adjByEmployee[empId];
       const overridden = adj && typeof adj.daysDeducted === 'number';
