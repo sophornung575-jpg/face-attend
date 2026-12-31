@@ -602,8 +602,8 @@ html[lang=km] .section-label,html[lang=km] .cal-wd{text-transform:none;letter-sp
         <button class="btn btn-ghost btn-sm" onclick="openExtraPayPicker()">💵 Add Extra Pay for Employee...</button>
       </div>
       <div style="overflow-x:auto">
-        <table class="tbl"><thead><tr><th>Employee</th><th>Days present</th><th>Late</th><th>Left early</th><th>Absent</th><th>Leave</th><th>Days deducted</th><th>Monthly salary</th><th>Daily rate (÷26)</th><th>Deduction</th><th>Bonus / allowance</th><th>Final pay</th><th></th></tr></thead>
-        <tbody id="salary-tbody"><tr><td colspan="13" style="text-align:center;color:var(--muted);padding:20px">Select a month and click Calculate</td></tr></tbody></table>
+        <table class="tbl"><thead><tr><th>Employee</th><th>Days present</th><th>Late</th><th>Left early</th><th>Absent</th><th>Leave</th><th>Days deducted</th><th>Monthly salary</th><th>Daily rate (÷26)</th><th>Deduction</th><th>Transport</th><th>Bonus / allowance</th><th>Final pay</th><th></th></tr></thead>
+        <tbody id="salary-tbody"><tr><td colspan="14" style="text-align:center;color:var(--muted);padding:20px">Select a month and click Calculate</td></tr></tbody></table>
       </div>
     </div>
 
@@ -3653,6 +3653,12 @@ async function loadMap() {
 // ═══════════════════════════════════════════════════════════
 const PAY_DAYS = 26;        // the monthly salary covers 26 working days
 const FREE_LEAVE_DAYS = 4;  // days off each month that cost nothing
+// Fixed transport allowance, added to every staff member's pay each month.
+// Change it per person in the Transport box on the Salary page (0 = none).
+const DEFAULT_TRANSPORT = 20;
+const TRANSPORT_FROM = '2026-12'; // earlier months had transport added by hand
+const transportOf = s => typeof s?.transportAllowance === 'number' ? s.transportAllowance : DEFAULT_TRANSPORT;
+const isTransportItem = it => /^\s*transp/i.test(it.category || '');
 let lastSalaryResult = null;
 const skipPayslip = new Set(); // employee IDs the admin unticked for this send
 function togglePayslip(empId, on) { if (on) skipPayslip.delete(empId); else skipPayslip.add(empId); }
@@ -3714,6 +3720,19 @@ async function saveMonthlySalary(empId, value) {
   } catch(e) { toast('Could not save salary: ' + e.message, 'error'); }
 }
 window.saveMonthlySalary = saveMonthlySalary;
+
+// Empty box = back to the standard amount; 0 = no transport for this person
+async function saveTransport(empId, value) {
+  const n = parseFloat(value);
+  const amount = isNaN(n) ? DEFAULT_TRANSPORT : Math.max(0, n);
+  try {
+    await db.collection('staff').doc(empId).update({ transportAllowance: amount });
+    const s = staff.find(x => x.id === empId); if (s) s.transportAllowance = amount;
+    toast('Transport saved', 'success');
+    if (lastSalaryResult) calculateSalary();
+  } catch(e) { toast('Could not save transport: ' + e.message, 'error'); }
+}
+window.saveTransport = saveTransport;
 
 async function sendSalaryToTelegram() {
   if (!lastSalaryResult || !lastSalaryResult.results.length) { toast('Calculate salary first', 'info'); return; }
@@ -3794,7 +3813,7 @@ async function calculateSalary() {
   if (!monthVal) { toast('Pick a month first', 'error'); return; }
 
   const tbody = document.getElementById('salary-tbody');
-  tbody.innerHTML = `<tr><td colspan="13" style="text-align:center;color:var(--muted);padding:20px"><span class="spinner"></span>Calculating...</td></tr>`;
+  tbody.innerHTML = `<tr><td colspan="14" style="text-align:center;color:var(--muted);padding:20px"><span class="spinner"></span>Calculating...</td></tr>`;
 
   const [year, month] = monthVal.split('-').map(Number);
   const rangeStart = new Date(year, month - 1, 1, 0, 0, 0);
@@ -3935,7 +3954,13 @@ async function calculateSalary() {
         if (dayHadPairing) { totalHours += dayHours; daysPresent += 1; }
       });
 
-      const extraItems = extraByEmployee[empId] || [];
+      const extraItems = [...(extraByEmployee[empId] || [])];
+      // Fixed transport: skipped when Transport was already added by hand this month
+      const manualTransport = extraItems.some(isTransportItem);
+      const startedKey = staffRecord?.createdAt?.toDate ? ppParts(staffRecord.createdAt.toDate()).dateKey : '';
+      const transportOn = !!staffRecord && monthVal >= TRANSPORT_FROM && startedKey <= monthTo;
+      const transport = transportOn && !manualTransport ? transportOf(staffRecord) : 0;
+      if (transport) extraItems.push({ employeeId: empId, month: monthVal, category: 'Transport', amount: transport, fixed: true });
       const extraTotal = extraItems.reduce((s, item) => s + (item.amount || 0), 0);
 
       const mine = attIssues.filter(i => i.employeeId === empId);
@@ -3965,7 +3990,7 @@ async function calculateSalary() {
         daysPresent: daysWorked, hours: totalHours,
         monthlySalary, dailyRate, daysOff, daysDeducted, calcDeducted, overridden, deduction, isNew, startedOn: isNew ? created : null,
         hasStaffRecord: !!staffRecord, basePay,
-        extraTotal, extraItems, pay: basePay + extraTotal,
+        extraTotal, extraItems, transport, transportOn, manualTransport, pay: basePay + extraTotal,
         lateDays: lates.length, lateMins: lates.reduce((t,i) => t + i.minutes, 0),
         earlyDays: earlies.length, earlyMins: earlies.reduce((t,i) => t + i.minutes, 0),
         absentDays, leaveDays,
@@ -3981,7 +4006,7 @@ async function calculateSalary() {
     renderSalaryTable(results, flagged);
     renderAttendanceIssues(attIssues);
   } catch(e) {
-    tbody.innerHTML = `<tr><td colspan="13" style="text-align:center;color:var(--rl);padding:20px">Error: ${e.message}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="14" style="text-align:center;color:var(--rl);padding:20px">Error: ${e.message}</td></tr>`;
   }
 }
 
@@ -3998,13 +4023,18 @@ function renderSalaryTable(results, flagged) {
 
   const inp = 'width:78px;padding:6px 8px;background:var(--bg);border:1px solid var(--border2);border-radius:6px;color:var(--text);font-size:12px';
   if (!results.length) {
-    tbody.innerHTML = `<tr><td colspan="13" style="text-align:center;color:var(--muted);padding:20px">No check-in activity or extra pay found for this month</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="14" style="text-align:center;color:var(--muted);padding:20px">No check-in activity or extra pay found for this month</td></tr>`;
   } else {
     tbody.innerHTML = results.map(r => {
       const id = escHtml(r.employeeId);
-      const extraLabel = r.extraTotal > 0
-        ? `$${r.extraTotal.toFixed(2)} <span style="color:var(--muted);font-weight:400">(${r.extraItems.length})</span>`
+      const bonusItems = r.extraItems.filter(i => !i.fixed);
+      const bonusTotal = r.extraTotal - r.transport;
+      const extraLabel = bonusItems.length
+        ? `$${bonusTotal.toFixed(2)} <span style="color:var(--muted);font-weight:400">(${bonusItems.length})</span>`
         : '—';
+      const transportCell = !r.transportOn ? '—'
+        : r.manualTransport ? '<span class="sub" title="Transport was added by hand this month, so the fixed amount is not added again">in bonus</span>'
+        : `<input type="number" min="0" step="1" value="${r.transport}" style="${inp};width:62px" title="Fixed every month. 0 = no transport." onchange="saveTransport('${id}', this.value)">`;
       const deductCell = r.hasStaffRecord
         ? `<input type="number" min="0" step="0.5" value="${r.daysDeducted}" style="${inp};width:62px${r.overridden ? ';border-color:#d97706' : ''}"
              title="${r.overridden ? `Changed by you. Calculated: ${r.calcDeducted}. Clear the box to go back.` : r.isNew ? 'New this month: paid for days worked' : `${r.daysOff} days off − ${FREE_LEAVE_DAYS} free`}"
@@ -4021,6 +4051,7 @@ function renderSalaryTable(results, flagged) {
       <td>${r.hasStaffRecord ? `<input type="number" min="0" step="1" value="${r.monthlySalary || ''}" placeholder="$" style="${inp}" onchange="saveMonthlySalary('${id}', this.value)">` : '<span class="sub">not on staff list</span>'}</td>
       <td style="font-size:12px">${fmtMoney(r.dailyRate)}</td>
       <td style="font-size:12px;color:var(--rl)">${r.deduction ? '−' + fmtMoney(r.deduction) : '—'}</td>
+      <td>${transportCell}</td>
       <td style="font-size:12px">${extraLabel}</td>
       <td style="font-weight:700;color:var(--gl)">${fmtMoney(r.pay)}</td>
       <td style="display:flex;gap:6px;align-items:center">
@@ -4092,14 +4123,15 @@ function exportSalaryCSV() {
 
   // ── Section 1: Payroll Breakdown ──
   csv += 'PAYROLL BREAKDOWN\n';
-  csv += 'Employee,ID,Department,Days Present,Times Late,Late Minutes,Times Left Early,Early Minutes,Days Absent,Leave Days (unpaid),Days Deducted,Monthly Salary,Daily Rate (/26),Deduction,Bonus / Allowance,Final Pay\n';
+  csv += 'Employee,ID,Department,Days Present,Times Late,Late Minutes,Times Left Early,Early Minutes,Days Absent,Leave Days (unpaid),Days Deducted,Monthly Salary,Daily Rate (/26),Deduction,Transport,Bonus / Allowance,Final Pay\n';
   results.forEach(r => {
-    csv += `"${r.name||''}","${r.employeeId}","${r.dept||''}",${r.daysPresent},${r.lateDays||0},${r.lateMins||0},${r.earlyDays||0},${r.earlyMins||0},${r.absentDays||0},${r.leaveDays||0},${r.daysDeducted||0},${(r.monthlySalary||0).toFixed(2)},${(r.dailyRate||0).toFixed(2)},${(r.deduction||0).toFixed(2)},${r.extraTotal.toFixed(2)},${r.pay.toFixed(2)}\n`;
+    csv += `"${r.name||''}","${r.employeeId}","${r.dept||''}",${r.daysPresent},${r.lateDays||0},${r.lateMins||0},${r.earlyDays||0},${r.earlyMins||0},${r.absentDays||0},${r.leaveDays||0},${r.daysDeducted||0},${(r.monthlySalary||0).toFixed(2)},${(r.dailyRate||0).toFixed(2)},${(r.deduction||0).toFixed(2)},${(r.transport||0).toFixed(2)},${(r.extraTotal-(r.transport||0)).toFixed(2)},${r.pay.toFixed(2)}\n`;
   });
   const totalDeduct = results.reduce((s,r) => s + (r.deduction||0), 0);
   const totalExtra = results.reduce((s,r) => s + r.extraTotal, 0);
+  const totalTransport = results.reduce((s,r) => s + (r.transport||0), 0);
   const totalPay   = results.reduce((s,r) => s + r.pay, 0);
-  csv += `TOTAL,,,,,,,,,,,,,${totalDeduct.toFixed(2)},${totalExtra.toFixed(2)},${totalPay.toFixed(2)}\n`;
+  csv += `TOTAL,,,,,,,,,,,,,${totalDeduct.toFixed(2)},${totalTransport.toFixed(2)},${(totalExtra-totalTransport).toFixed(2)},${totalPay.toFixed(2)}\n`;
 
   // ── Late / left early / absent detail ──
   const attIssues = lastSalaryResult.attIssues || [];
