@@ -3852,6 +3852,7 @@ async function calculateSalary() {
 
     // Which staff linked their Telegram (pressed Start on the bot)
     tgLinks = await fetchTgLinks();
+    payInfo = await fetchPayInfo(monthVal);
 
     // Days deducted typed in by the admin for this month (overrides the calculated number)
     const adjByEmployee = {};
@@ -4065,7 +4066,7 @@ function renderSalaryTable(results, flagged) {
       <td style="font-size:12px;color:var(--rl)">${r.deduction ? '−' + fmtMoney(r.deduction) : '—'}</td>
       <td>${transportCell}</td>
       <td style="font-size:12px">${extraLabel}</td>
-      <td style="font-weight:700;color:var(--gl)">${fmtMoney(r.pay)}</td>
+      <td style="font-weight:700;color:var(--gl);white-space:nowrap">${fmtMoney(r.pay)}${payCell(r)}</td>
       <td style="display:flex;gap:6px;align-items:center">
         <button class="sal-extra-btn" onclick="openExtraPayModal('${id}','${(r.name||'').replace(/'/g,"&#39;")}')">💵 Bonus / allowance</button>
         ${r.hasStaffRecord ? `<label style="display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap" title="Untick to leave this person out when sending payslips"><input type="checkbox" ${skipPayslip.has(r.employeeId) ? '' : 'checked'} onchange="togglePayslip('${id}', this.checked)"> Send</label>` : ''}
@@ -4300,6 +4301,170 @@ async function deleteExtraPayItem(docId) {
     toast('Removed', 'info');
   } catch(e) { toast('Error: ' + e.message, 'error'); }
 }
+
+// ═══════════════════════════════════════════════════════════
+// PAY BY BANK QR — each staff member's KHQR lives in the Worker's private storage
+// (payslip key needed), never in Firestore, which anyone can write to.
+// FaceAttend only shows the QR. The payment itself is made in the bank app.
+// ═══════════════════════════════════════════════════════════
+let payInfo = null;     // { month, qrs: {empId:{qr}}, paid: {empId:{amount,at}} } or null if unavailable
+let payEmp = null;      // salary row open in the popup
+let payPlainQr = false; // true = show the saved QR as it is, without the amount
+async function payCall(kind, extra) {
+  const res = await fetch(WORKER_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, key: getPayslipKey(), ...extra }) });
+  const data = await res.json();
+  if (!data.ok) throw new Error(data.description || 'Request failed');
+  return data;
+}
+async function fetchPayInfo(month) {
+  if (!getPayslipKey() || !WORKER_URL) return null;
+  try { const d = await payCall('payinfo', { month }); return { month, qrs: d.qrs || {}, paid: d.paid || {} }; }
+  catch(e) { console.warn('[Pay QR]', e.message); return null; }
+}
+function payCell(r) {
+  if (!payInfo || !r.hasStaffRecord) return '';
+  const paid = payInfo.paid[r.employeeId], has = payInfo.qrs[r.employeeId];
+  const changed = paid && Math.abs(paid.amount - payAmount(r)) >= 0.01;
+  const label = paid ? (changed ? `⚠️ Paid ${fmtMoney(paid.amount)}` : '✅ Paid') : has ? '📱 QR payment' : '➕ Add bank QR';
+  return `<br><button class="sal-extra-btn" style="margin-top:4px" onclick="openPayQr('${escHtml(r.employeeId)}')">${label}</button>`;
+}
+const payAmount = r => Math.round((r.pay + Number.EPSILON) * 100) / 100;
+
+function khqrParse(q) {
+  const t = []; let i = 0;
+  while (i < q.length) {
+    const n = Number(q.slice(i + 2, i + 4));
+    if (!/^\d{4}$/.test(q.slice(i, i + 4)) || i + 4 + n > q.length) return null;
+    t.push([q.slice(i, i + 2), q.slice(i + 4, i + 4 + n)]); i += 4 + n;
+  }
+  return t;
+}
+function khqrCrc(s) {
+  let c = 0xFFFF;
+  for (let i = 0; i < s.length; i++) { c ^= s.charCodeAt(i) << 8; for (let k = 0; k < 8; k++) c = (c & 0x8000 ? (c << 1) ^ 0x1021 : c << 1) & 0xFFFF; }
+  return c.toString(16).toUpperCase().padStart(4, '0');
+}
+function khqrRead(q) {
+  if (!/^000201[\x20-\x7e]+6304[0-9A-Fa-f]{4}$/.test(q) || khqrCrc(q.slice(0, -4)) !== q.slice(-4).toUpperCase()) return null;
+  const tags = khqrParse(q); if (!tags) return null;
+  const get = k => (tags.find(t => t[0] === k) || [])[1];
+  return { tags, name: get('59') || '', usd: get('53') === '840', hasAmount: get('54') !== undefined };
+}
+// The same QR with the pay amount inside it, so the bank app fills it in. Account details are not touched.
+function khqrWithAmount(q, amount) {
+  const k = khqrRead(q);
+  if (!k || !k.usd || !(amount > 0)) return null;
+  const now = Date.now(), f = (id, v) => id + String(v.length).padStart(2, '0') + v;
+  const tags = k.tags.filter(t => !['54', '63', '99'].includes(t[0])).map(t => t[0] === '01' ? ['01', '12'] : t);
+  const at = tags.findIndex(t => t[0] === '53') + 1;
+  tags.splice(at, 0, ['54', amount.toFixed(2)]);
+  tags.push(['99', f('00', String(now)) + f('01', String(now + 15 * 60000))]);
+  const body = tags.map(t => f(t[0], t[1])).join('') + '6304';
+  return body + khqrCrc(body);
+}
+const nameKey = n => String(n || '').toUpperCase().replace(/[^A-Z ]/g, ' ').split(/\s+/).filter(Boolean).sort().join(' ');
+const sameName = (a, b) => !!nameKey(a) && nameKey(a) === nameKey(b);
+
+function openPayQr(empId) {
+  payEmp = lastSalaryResult?.results.find(r => r.employeeId === empId) || null;
+  if (!payEmp || !payInfo) return;
+  payPlainQr = false;
+  renderPayQr();
+  document.getElementById('pay-sheet').classList.add('open');
+}
+function closePayQr() { document.getElementById('pay-sheet').classList.remove('open'); payEmp = null; }
+function renderPayQr() {
+  const r = payEmp, el = id => document.getElementById(id);
+  const saved = payInfo.qrs[r.employeeId], paid = payInfo.paid[r.employeeId], amount = payAmount(r);
+  const k = saved ? khqrRead(saved.qr) : null;
+  el('pay-who').textContent = `${r.name} · ${r.employeeId} · ${formatMonthLabel(payInfo.month)}`;
+  el('pay-amount').textContent = fmtMoney(amount);
+  const box = el('pay-qr'); box.innerHTML = '';
+  el('pay-qr-wrap').style.display = k ? 'block' : 'none';
+  el('pay-empty').style.display = k ? 'none' : 'block';
+  el('pay-upload').textContent = k ? '🔄 Change bank QR' : '📷 Upload bank QR photo';
+  el('pay-remove').style.display = saved ? 'block' : 'none';
+  el('pay-toggle').style.display = 'none';
+  if (k) {
+    const withAmt = khqrWithAmount(saved.qr, amount), plain = payPlainQr || !withAmt;
+    new QRCode(box, { text: plain ? saved.qr : withAmt, width: 240, height: 240, correctLevel: QRCode.CorrectLevel.M });
+    const ok = sameName(k.name, r.name);
+    el('pay-name').innerHTML = `${escHtml(k.name)} ${ok ? '<span style="color:var(--gl)">✅ matches</span>' : '<span style="color:var(--rl)">⚠️ different from the staff name. Check before you pay</span>'}`;
+    el('pay-note').textContent = !k.usd ? 'This account is not in US dollars, so the amount is not in the QR. Type the correct amount yourself.'
+      : plain ? 'The amount is not in this QR. Type it in your bank app.' : 'The amount is in the QR. Check the name and amount in your bank app before you confirm.';
+    if (withAmt) { el('pay-toggle').style.display = 'block'; el('pay-toggle').textContent = plain ? 'Show the QR with the amount' : 'Bank app does not accept it? Show the original QR'; }
+  }
+  const pb = el('pay-mark');
+  pb.style.display = k || paid ? 'block' : 'none';
+  pb.textContent = paid ? '↩️ Undo "paid"' : `✅ Mark ${fmtMoney(amount)} as paid`;
+  pb.className = paid ? 'btn btn-ghost btn-sm' : 'btn btn-purple';
+  const st = el('pay-status');
+  st.style.display = paid ? 'block' : 'none';
+  if (paid) st.textContent = `Already marked as paid: ${fmtMoney(paid.amount)} on ${fmtDatetime(new Date(paid.at))}` + (Math.abs(paid.amount - amount) >= 0.01 ? `. The pay is now ${fmtMoney(amount)}, so check the difference.` : '');
+}
+function togglePayPlain() { payPlainQr = !payPlainQr; renderPayQr(); }
+function refreshPayRows() { if (lastSalaryResult) renderSalaryTable(lastSalaryResult.results, lastSalaryResult.flagged); }
+
+let jsQrLoading = null;
+function loadJsQr() {
+  if (window.jsQR) return Promise.resolve();
+  return jsQrLoading = jsQrLoading || new Promise((ok, no) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
+    s.integrity = 'sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx'; s.crossOrigin = 'anonymous';
+    s.onload = ok; s.onerror = () => { jsQrLoading = null; no(new Error('Could not load the QR reader. Check the internet')); };
+    document.head.appendChild(s);
+  });
+}
+async function readQrPhoto(file) {
+  await loadJsQr();
+  const img = await createImageBitmap(file);
+  // Small screenshots read better enlarged, big photos read better reduced, so try several sizes
+  for (const target of [800, 1200, 500, 380, 250, 1800]) {
+    const k = target / Math.max(img.width, img.height), w = Math.round(img.width * k), h = Math.round(img.height * k);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, w, h);
+    const res = window.jsQR(x.getImageData(0, 0, w, h).data, w, h);
+    if (res && res.data) return res.data.trim();
+  }
+  return null;
+}
+async function uploadPayQr(input) {
+  const file = input.files && input.files[0]; input.value = '';
+  const r = payEmp; if (!file || !r) return;
+  try {
+    const text = await readQrPhoto(file);
+    if (!text) { toast('Could not read a QR in this photo. Try a clearer screenshot', 'error'); return; }
+    const k = khqrRead(text);
+    if (!k) { toast('This is not a KHQR bank code', 'error'); return; }
+    if (k.hasAmount) { toast('This QR has a fixed amount in it. Use their normal receive-money QR', 'error'); return; }
+    if (!sameName(k.name, r.name) && !confirm(`The name on this QR is "${k.name}", but the staff name is "${r.name}".\n\nSave it for ${r.name} anyway?`)) return;
+    await payCall('saveqr', { employeeId: r.employeeId, qr: text });
+    payInfo.qrs[r.employeeId] = { qr: text };
+    toast('Bank QR saved', 'success'); refreshPayRows();
+    if (payEmp === r) renderPayQr();
+  } catch(e) { toast('Could not save the QR: ' + e.message, 'error'); }
+}
+async function removePayQr() {
+  const r = payEmp; if (!r || !confirm(`Remove the saved bank QR for ${r.name}?`)) return;
+  try { await payCall('delqr', { employeeId: r.employeeId }); delete payInfo.qrs[r.employeeId]; toast('Bank QR removed', 'info'); refreshPayRows(); if (payEmp === r) renderPayQr(); }
+  catch(e) { toast('Could not remove: ' + e.message, 'error'); }
+}
+async function togglePaid() {
+  const r = payEmp; if (!r) return;
+  const id = r.employeeId, month = payInfo.month;
+  try {
+    if (payInfo.paid[id]) {
+      if (!confirm(`Undo "paid" for ${r.name}?`)) return;
+      await payCall('unpaid', { employeeId: id, month }); delete payInfo.paid[id];
+    } else {
+      const d = await payCall('markpaid', { employeeId: id, month, amount: payAmount(r) }); payInfo.paid[id] = d.paid;
+      toast(`${r.name} marked as paid`, 'success');
+    }
+    refreshPayRows(); if (payEmp === r) renderPayQr();
+  } catch(e) { toast('Could not save: ' + e.message, 'error'); }
+}
+Object.assign(window, { openPayQr, closePayQr, togglePayPlain, uploadPayQr, removePayQr, togglePaid });
 
 // Expose admin functions globally for inline onclick handlers
 window.openCfg = openCfg; window.closeCfg = closeCfg; window.saveConfig = saveConfig;
@@ -5260,6 +5425,27 @@ loadEmpConfig();
 
 window.openModal = openModal; window.closeModal = closeModal;
 </script>
+<div class="sheet-bg" id="pay-sheet" onclick="if(event.target===this)closePayQr()">
+  <div class="sheet" style="text-align:center">
+    <div class="sheet-grip"></div>
+    <div class="sheet-title">QR payment</div>
+    <div class="sheet-sub" id="pay-who" style="margin-bottom:8px">—</div>
+    <div id="pay-amount" style="font-size:34px;font-weight:800;color:var(--gl);margin-bottom:10px">—</div>
+    <div id="pay-status" style="display:none;font-size:13px;font-weight:600;color:#92400e;background:#fef3c7;border-radius:8px;padding:8px 10px;margin-bottom:12px"></div>
+    <div id="pay-qr-wrap">
+      <div id="pay-qr" style="display:flex;justify-content:center;margin:0 auto 10px;background:#fff;padding:14px;border-radius:12px;width:max-content"></div>
+      <div style="font-size:14px;font-weight:700;color:var(--text)" id="pay-name"></div>
+      <div style="font-size:12px;color:var(--muted);margin:4px 0 8px" id="pay-note"></div>
+      <button class="btn btn-ghost btn-sm" id="pay-toggle" style="width:100%;margin-bottom:8px" onclick="togglePayPlain()"></button>
+    </div>
+    <div id="pay-empty" style="font-size:14px;color:var(--muted);margin-bottom:14px">No bank QR saved yet. Upload a screenshot of their KHQR (receive money).</div>
+    <button class="btn btn-purple" id="pay-mark" style="display:block;width:100%;margin-bottom:8px" onclick="togglePaid()"></button>
+    <input type="file" id="pay-file" accept="image/*" style="display:none" onchange="uploadPayQr(this)">
+    <button class="btn btn-ghost btn-sm" id="pay-upload" style="width:100%;margin-bottom:8px" onclick="document.getElementById('pay-file').click()"></button>
+    <button class="btn btn-ghost btn-sm" id="pay-remove" style="width:100%;margin-bottom:8px" onclick="removePayQr()">🗑 Remove bank QR</button>
+    <button class="btn btn-ghost btn-sm" style="width:100%" onclick="closePayQr()">Close</button>
+  </div>
+</div>
 <div class="sheet-bg" id="admin-tg-sheet" onclick="if(event.target===this)closeAdminTgLink()">
   <div class="sheet" style="text-align:center">
     <div class="sheet-grip"></div>
