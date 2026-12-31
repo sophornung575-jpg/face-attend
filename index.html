@@ -4348,7 +4348,7 @@ function khqrRead(q) {
   if (!/^000201[\x20-\x7e]+6304[0-9A-Fa-f]{4}$/.test(q) || khqrCrc(q.slice(0, -4)) !== q.slice(-4).toUpperCase()) return null;
   const tags = khqrParse(q); if (!tags) return null;
   const get = k => (tags.find(t => t[0] === k) || [])[1];
-  return { tags, name: get('59') || '', usd: get('53') === '840', hasAmount: get('54') !== undefined };
+  return { tags, name: get('59') || '', usd: get('53') === '840', riel: get('53') === '116', hasAmount: get('54') !== undefined };
 }
 // The same QR with the pay amount inside it, so the bank app fills it in. Account details are not touched.
 function khqrWithAmount(q, amount) {
@@ -4390,7 +4390,8 @@ function renderPayQr() {
     new QRCode(box, { text: plain ? saved.qr : withAmt, width: 240, height: 240, correctLevel: QRCode.CorrectLevel.M });
     const ok = sameName(k.name, r.name);
     el('pay-name').innerHTML = `${escHtml(k.name)} ${ok ? '<span style="color:var(--gl)">✅ matches</span>' : '<span style="color:var(--rl)">⚠️ different from the staff name. Check before you pay</span>'}`;
-    el('pay-note').textContent = !k.usd ? 'This account is not in US dollars, so the amount is not in the QR. Type the correct amount yourself.'
+    el('pay-note').style.color = k.usd ? 'var(--muted)' : 'var(--rl)';
+    el('pay-note').textContent = !k.usd ? `⚠️ This QR receives ${k.riel ? 'RIEL' : 'another currency'}, not US dollars, so the amount is not in it. The pay is ${fmtMoney(amount)}. Check the currency in your bank app before you confirm, or upload their US dollar QR.`
       : plain ? 'The amount is not in this QR. Type it in your bank app.' : 'The amount is in the QR. Check the name and amount in your bank app before you confirm.';
     if (withAmt) { el('pay-toggle').style.display = 'block'; el('pay-toggle').textContent = plain ? 'Show the QR with the amount' : 'Bank app does not accept it? Show the original QR'; }
   }
@@ -4438,6 +4439,7 @@ async function uploadPayQr(input) {
     const k = khqrRead(text);
     if (!k) { toast('This is not a KHQR bank code', 'error'); return; }
     if (k.hasAmount) { toast('This QR has a fixed amount in it. Use their normal receive-money QR', 'error'); return; }
+    if (!k.usd && !confirm(`This QR receives ${k.riel ? 'RIEL' : 'another currency'}, not US dollars. It is better to use their US dollar QR.\n\nSave this one anyway?`)) return;
     if (!sameName(k.name, r.name) && !confirm(`The name on this QR is "${k.name}", but the staff name is "${r.name}".\n\nSave it for ${r.name} anyway?`)) return;
     await payCall('saveqr', { employeeId: r.employeeId, qr: text });
     payInfo.qrs[r.employeeId] = { qr: text };
